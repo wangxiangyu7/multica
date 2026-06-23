@@ -1335,6 +1335,60 @@ func TestAgentCreateSendsThinkingLevel(t *testing.T) {
 	}
 }
 
+func TestAgentCreateSendsCodexRuntimeAndModel(t *testing.T) {
+	var gotMethod, gotPath string
+	var gotBody map[string]any
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotMethod = r.Method
+		gotPath = r.URL.Path
+		if err := json.NewDecoder(r.Body).Decode(&gotBody); err != nil {
+			t.Errorf("decode request body: %v", err)
+		}
+		json.NewEncoder(w).Encode(map[string]any{
+			"id":         "agent-123",
+			"name":       "CodexAgent",
+			"runtime_id": "runtime-codex-1",
+			"model":      "claude-sonnet-4-6",
+		})
+	}))
+	defer srv.Close()
+
+	t.Setenv("MULTICA_SERVER_URL", srv.URL)
+	t.Setenv("MULTICA_WORKSPACE_ID", "ws-1")
+	t.Setenv("MULTICA_TOKEN", "test-token")
+	t.Setenv("MULTICA_AGENT_ID", "")
+	t.Setenv("MULTICA_TASK_ID", "")
+
+	cmd := &cobra.Command{Use: "create"}
+	cmd.Flags().String("name", "", "")
+	cmd.Flags().String("runtime-id", "", "")
+	cmd.Flags().String("model", "", "")
+	cmd.Flags().String("output", "json", "")
+	cmd.Flags().String("profile", "", "")
+	_ = cmd.Flags().Set("name", "CodexAgent")
+	_ = cmd.Flags().Set("runtime-id", "runtime-codex-1")
+	_ = cmd.Flags().Set("model", "claude-sonnet-4-6")
+
+	if err := runAgentCreate(cmd, nil); err != nil {
+		t.Fatalf("runAgentCreate: %v", err)
+	}
+	if gotMethod != http.MethodPost {
+		t.Fatalf("method = %s, want POST", gotMethod)
+	}
+	if gotPath != "/api/agents" {
+		t.Fatalf("path = %q, want /api/agents", gotPath)
+	}
+	if gotBody["name"] != "CodexAgent" {
+		t.Fatalf("name body = %v, want CodexAgent", gotBody["name"])
+	}
+	if gotBody["runtime_id"] != "runtime-codex-1" {
+		t.Fatalf("runtime_id body = %v, want runtime-codex-1", gotBody["runtime_id"])
+	}
+	if gotBody["model"] != "claude-sonnet-4-6" {
+		t.Fatalf("model body = %v, want claude-sonnet-4-6", gotBody["model"])
+	}
+}
+
 // TestAgentCreateOmitsThinkingLevelWhenUnset guards the Changed-gated send:
 // an unset --thinking-level must not appear in the body at all, so the server
 // applies its default instead of receiving an explicit empty string.

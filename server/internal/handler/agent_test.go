@@ -190,6 +190,73 @@ func TestCreateAgent_RejectsDuplicateName(t *testing.T) {
 	}
 }
 
+func TestCreateAgent_CodexRuntimePersistsRequestedModel(t *testing.T) {
+	if testHandler == nil {
+		t.Skip("database not available")
+	}
+
+	ctx := context.Background()
+	runtimeID := createCodexProviderRuntime(t)
+	agentName := "codex-model-create-test-agent"
+
+	t.Cleanup(func() {
+		testPool.Exec(ctx,
+			`DELETE FROM agent WHERE workspace_id = $1 AND name = $2`,
+			testWorkspaceID, agentName,
+		)
+	})
+
+	body := map[string]any{
+		"name":                 agentName,
+		"runtime_id":           runtimeID,
+		"visibility":           "private",
+		"max_concurrent_tasks": 1,
+		"model":                "claude-sonnet-4-6",
+	}
+	w := httptest.NewRecorder()
+	testHandler.CreateAgent(w, newRequest(http.MethodPost, "/api/agents", body))
+	if w.Code != http.StatusCreated {
+		t.Fatalf("CreateAgent with codex runtime and explicit model: expected 201, got %d: %s", w.Code, w.Body.String())
+	}
+
+	var resp map[string]any
+	if err := json.NewDecoder(w.Body).Decode(&resp); err != nil {
+		t.Fatalf("decode response: %v", err)
+	}
+	agentID, _ := resp["id"].(string)
+	if agentID == "" {
+		t.Fatalf("CreateAgent response missing id: %v", resp)
+	}
+	if resp["model"] != "claude-sonnet-4-6" {
+		t.Fatalf("response model = %v, want claude-sonnet-4-6", resp["model"])
+	}
+	if resp["runtime_id"] != runtimeID {
+		t.Fatalf("response runtime_id = %v, want %s", resp["runtime_id"], runtimeID)
+	}
+
+	var gotName, gotRuntimeID, gotProvider, gotModel string
+	if err := testPool.QueryRow(ctx, `
+		SELECT a.name, a.runtime_id::text, ar.provider, COALESCE(a.model, '')
+		FROM agent a
+		JOIN agent_runtime ar ON ar.id = a.runtime_id
+		WHERE a.id = $1
+	`, agentID).Scan(&gotName, &gotRuntimeID, &gotProvider, &gotModel); err != nil {
+		t.Fatalf("query persisted agent: %v", err)
+	}
+	if gotName != agentName {
+		t.Fatalf("persisted name = %q, want %q", gotName, agentName)
+	}
+	if gotRuntimeID != runtimeID {
+		t.Fatalf("persisted runtime_id = %q, want %q", gotRuntimeID, runtimeID)
+	}
+	if gotProvider != "codex" {
+		t.Fatalf("persisted runtime provider = %q, want codex", gotProvider)
+	}
+	if gotModel != "claude-sonnet-4-6" {
+		t.Fatalf("persisted model = %q, want claude-sonnet-4-6", gotModel)
+	}
+}
+
 func TestWorkspaceAlwaysRedactSecrets(t *testing.T) {
 	tests := []struct {
 		name     string
